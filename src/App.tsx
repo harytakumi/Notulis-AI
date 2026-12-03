@@ -60,6 +60,7 @@ export default function App() {
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
   const [processError, setProcessError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [processingStatusText, setProcessingStatusText] = useState<string | null>(null);
   const [minutesDraft, setMinutesDraft] = useState<MinutesDraft | null>(null);
 
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -178,6 +179,11 @@ export default function App() {
         throw new Error('Server sedang sibuk atau waktu pemrosesan audio melebihi batas. Coba unggah audio yang lebih ringkas atau ulangi sebentar lagi.');
       }
       const contentType = response.headers.get('content-type') || 'tidak diketahui';
+      if (rawText.includes('<div id="root">') || rawText.includes('src="/src/main.tsx"')) {
+        throw new Error(
+          'Layanan server transkripsi AI tidak aktif di hosting statis ini (server mengembalikan halaman web, bukan JSON). Jalankan aplikasi melalui AI Studio atau hosting Node.js agar transkripsi audio berfungsi.'
+        );
+      }
       const titleMatch = rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
       const htmlTitle = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
       const plainSnippet = rawText
@@ -200,11 +206,12 @@ export default function App() {
   }
 
   async function uploadAudioInChunks(audioBlob: Blob, fileName: string, mimeType: string): Promise<{uploadId: string; totalChunks: number}> {
-    const chunkSize = 8 * 1024 * 1024; // 8 MB per potongan agar aman dari batas proxy 32 MB
+    const chunkSize = 512 * 1024; // 512 KB per potongan agar aman di bawah semua batas proxy
     const totalChunks = Math.ceil(audioBlob.size / chunkSize);
     const uploadId = crypto.randomUUID();
 
     for (let index = 0; index < totalChunks; index += 1) {
+      setProcessingStatusText(`Mengunggah audio (${index + 1}/${totalChunks})…`);
       const start = index * chunkSize;
       const end = Math.min(start + chunkSize, audioBlob.size);
       const chunkForm = new FormData();
@@ -240,6 +247,7 @@ export default function App() {
     setProcessError(null);
     setTranscriptError(null);
     setIsProcessing(true);
+    setProcessingStatusText('Menyiapkan audio…');
 
     const sessionId = `ses-${Date.now()}`;
 
@@ -249,7 +257,7 @@ export default function App() {
       formData.append('date', meetingDate.trim());
       formData.append('participants', participants.trim());
 
-      const DIRECT_LIMIT_BYTES = 15 * 1024 * 1024;
+      const DIRECT_LIMIT_BYTES = 512 * 1024;
 
       if (hasManualTranscript) {
         formData.append('transcriptOverride', rawTranscript.trim());
@@ -288,6 +296,8 @@ export default function App() {
           formData.append('audio', recordedAudio.blob, micFileName);
         }
       }
+
+      setProcessingStatusText('Mentranskripsikan audio dan menyusun draf notulensi…');
 
       const response = await fetch('/api/transcribe-and-extract', {
         method: 'POST',
@@ -333,6 +343,7 @@ export default function App() {
       });
     } finally {
       setIsProcessing(false);
+      setProcessingStatusText(null);
     }
   }
 
@@ -395,7 +406,7 @@ export default function App() {
 
   function getBottomStatusText(): string {
     if (isProcessing) {
-      return 'Mentranskripsikan audio dan menyusun draf notulensi…';
+      return processingStatusText ?? 'Mentranskripsikan audio dan menyusun draf notulensi…';
     }
     if (!hasReadyAudio && !hasManualTranscript) {
       return inputSource === 'MIC'

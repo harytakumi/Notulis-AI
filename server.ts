@@ -11,7 +11,8 @@ import multer from 'multer';
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_AUDIO_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB sesuai BL-01
-const MAX_CHUNK_SIZE_BYTES = 16 * 1024 * 1024; // Batas aman per potongan di bawah batas ingress 32 MB
+const MAX_CHUNK_SIZE_BYTES = 4 * 1024 * 1024; // Batas potongan di bawah limit proxy
+const MAX_TOTAL_CHUNKS = 250; // Mendukung potongan 512 KB hingga > 100 MB
 const INLINE_AUDIO_LIMIT_BYTES = 15 * 1024 * 1024; // Batas aman inlineData sebelum memakai Files API
 const MAX_TITLE_LENGTH = 200;
 const CHUNK_TEMP_DIR = path.join(os.tmpdir(), 'notula-audio-chunks');
@@ -424,7 +425,7 @@ async function startServer() {
           !Number.isInteger(chunkIndex) ||
           !Number.isInteger(totalChunks) ||
           totalChunks < 1 ||
-          totalChunks > 25 ||
+          totalChunks > MAX_TOTAL_CHUNKS ||
           chunkIndex < 0 ||
           chunkIndex >= totalChunks
         ) {
@@ -497,7 +498,7 @@ async function startServer() {
             !UUID_REGEX.test(chunkUploadId) ||
             !Number.isInteger(totalChunks) ||
             totalChunks < 1 ||
-            totalChunks > 25 ||
+            totalChunks > MAX_TOTAL_CHUNKS ||
             !isAllowedAudioMeta(chunkFileName, chunkMimeType)
           ) {
             res.status(400).json({error: 'Data unggahan audio bertahap tidak valid.'});
