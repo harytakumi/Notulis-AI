@@ -389,7 +389,12 @@ async function startServer() {
   const app = express();
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ok: true});
+    res.json({
+      ok: true,
+      mode: 'node',
+      maxDirectBytes: 512 * 1024,
+      supportsChunked: true,
+    });
   });
 
   app.post('/api/upload-chunk', (req: Request, res: Response) => {

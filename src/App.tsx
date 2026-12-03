@@ -178,6 +178,11 @@ export default function App() {
       if (response.status === 502 || response.status === 503 || response.status === 504) {
         throw new Error('Server sedang sibuk atau waktu pemrosesan audio melebihi batas. Coba unggah audio yang lebih ringkas atau ulangi sebentar lagi.');
       }
+      if (response.status === 404 && endpointLabel.startsWith('/api/')) {
+        throw new Error(
+          `Layanan server (${endpointLabel}) belum aktif atau situs belum diperbarui. Pastikan Anda menguji di pratinjau AI Studio, atau deploy ulang ke Netlify lewat Git beserta folder netlify/functions dan variabel GEMINI_API_KEY.`
+        );
+      }
       const contentType = response.headers.get('content-type') || 'tidak diketahui';
       if (rawText.includes('<div id="root">') || rawText.includes('src="/src/main.tsx"')) {
         throw new Error(
@@ -239,6 +244,35 @@ export default function App() {
     return {uploadId, totalChunks};
   }
 
+  interface HealthResponse {
+    ok?: boolean;
+    mode?: 'node' | 'netlify';
+    maxDirectBytes?: number;
+    supportsChunked?: boolean;
+  }
+
+  async function detectBackendCapabilities(): Promise<{
+    maxDirectBytes: number;
+    supportsChunked: boolean;
+    mode: 'node' | 'netlify';
+  }> {
+    const res = await fetch('/api/health', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: {Accept: 'application/json'},
+      cache: 'no-store',
+    });
+    const health = await parseJsonResponse<HealthResponse>(res, '/api/health');
+    if (!res.ok || !health.ok) {
+      throw new Error('Server transkripsi AI belum siap. Muat ulang halaman atau periksa pengaturan server.');
+    }
+    return {
+      mode: health.mode === 'netlify' ? 'netlify' : 'node',
+      maxDirectBytes: typeof health.maxDirectBytes === 'number' ? health.maxDirectBytes : 512 * 1024,
+      supportsChunked: health.supportsChunked !== false,
+    };
+  }
+
   async function handleProcessMinutes() {
     if (!canProcessMinutes) {
       return;
@@ -247,22 +281,26 @@ export default function App() {
     setProcessError(null);
     setTranscriptError(null);
     setIsProcessing(true);
-    setProcessingStatusText('Menyiapkan audio…');
+    setProcessingStatusText('Memeriksa koneksi server…');
 
     const sessionId = `ses-${Date.now()}`;
 
     try {
+      const backend = await detectBackendCapabilities();
       const formData = new FormData();
       formData.append('title', meetingTitle.trim());
       formData.append('date', meetingDate.trim());
       formData.append('participants', participants.trim());
 
-      const DIRECT_LIMIT_BYTES = 512 * 1024;
-
       if (hasManualTranscript) {
         formData.append('transcriptOverride', rawTranscript.trim());
       } else if (inputSource === 'UPLOAD' && uploadedAudio) {
-        if (uploadedAudio.file.size > DIRECT_LIMIT_BYTES) {
+        if (uploadedAudio.file.size > backend.maxDirectBytes) {
+          if (!backend.supportsChunked) {
+            throw new Error(
+              'Hosting Netlify membatasi ukuran audio maksimal 4,5 MB. Kompres audio di bawah 4,5 MB atau jalankan melalui AI Studio / server Node.js untuk file hingga 100 MB.'
+            );
+          }
           const {uploadId, totalChunks} = await uploadAudioInChunks(
             uploadedAudio.file,
             uploadedAudio.file.name,
@@ -282,7 +320,12 @@ export default function App() {
             ? 'm4a'
             : 'webm';
         const micFileName = `rekaman_rapat.${ext}`;
-        if (recordedAudio.blob.size > DIRECT_LIMIT_BYTES) {
+        if (recordedAudio.blob.size > backend.maxDirectBytes) {
+          if (!backend.supportsChunked) {
+            throw new Error(
+              'Hosting Netlify membatasi ukuran audio maksimal 4,5 MB. Rekam suara lebih singkat atau jalankan melalui AI Studio / server Node.js.'
+            );
+          }
           const {uploadId, totalChunks} = await uploadAudioInChunks(
             recordedAudio.blob,
             micFileName,
