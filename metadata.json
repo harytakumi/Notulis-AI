@@ -1,0 +1,6 @@
+{
+  "name": "NotulaAI",
+  "description": "Aplikasi penyusun notulensi rapat dengan perekam suara, penyunting draf, template DOCX, dan ekspor PDF.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
