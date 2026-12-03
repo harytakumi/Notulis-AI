@@ -5,7 +5,7 @@ export default async () => {
     JSON.stringify({
       ok: true,
       mode: 'netlify',
-      maxDirectBytes: 4500000,
+      maxDirectBytes: 2500000,
       supportsChunked: false,
     }),
     {

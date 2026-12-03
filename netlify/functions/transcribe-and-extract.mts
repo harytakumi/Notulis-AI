@@ -138,11 +138,13 @@ export default async (req: Request): Promise<Response> => {
   try {
     const formData = await req.formData();
     const audioEntry = formData.get('audio');
+    const modeRaw = formData.get('mode');
     const titleRaw = formData.get('title');
     const dateRaw = formData.get('date');
     const participantsRaw = formData.get('participants');
     const transcriptRaw = formData.get('transcriptOverride');
 
+    const isTranscribeOnly = typeof modeRaw === 'string' && modeRaw.trim() === 'transcribe-only';
     const titleInput = typeof titleRaw === 'string' ? titleRaw.trim().slice(0, MAX_TITLE_LENGTH) : '';
     const dateInput = typeof dateRaw === 'string' ? dateRaw.trim().slice(0, 100) : '';
     const participantsInput = typeof participantsRaw === 'string' ? participantsRaw.trim().slice(0, 2000) : '';
@@ -181,6 +183,10 @@ export default async (req: Request): Promise<Response> => {
       const buffer = Buffer.from(await audioEntry.arrayBuffer());
       const safeMime = resolveSafeAudioMimeType(audioEntry.name, audioEntry.type);
       finalTranscript = await transcribeInlineAudio(buffer.toString('base64'), safeMime);
+    }
+
+    if (isTranscribeOnly) {
+      return jsonResponse({rawTranscript: finalTranscript});
     }
 
     if (!finalTranscript) {

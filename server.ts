@@ -477,6 +477,7 @@ async function startServer() {
 
       const uploadedFile = req.file;
       const body = (req.body ?? {}) as Record<string, unknown>;
+      const isTranscribeOnly = typeof body.mode === 'string' && body.mode.trim() === 'transcribe-only';
       const titleInput = typeof body.title === 'string' ? body.title.trim().slice(0, MAX_TITLE_LENGTH) : '';
       const dateInput = typeof body.date === 'string' ? body.date.trim().slice(0, 100) : '';
       const participantsInput = typeof body.participants === 'string' ? body.participants.trim().slice(0, 2000) : '';
@@ -538,6 +539,11 @@ async function startServer() {
         if (activeAudioPath && !finalTranscript) {
           const safeMime = resolveSafeAudioMimeType(activeAudioName, activeAudioMime);
           finalTranscript = await transcribeAudioFile(activeAudioPath, activeAudioSize, safeMime);
+        }
+
+        if (isTranscribeOnly) {
+          res.json({rawTranscript: finalTranscript});
+          return;
         }
 
         if (!finalTranscript) {

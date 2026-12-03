@@ -9,6 +9,7 @@ import {ExportDocumentPanel} from './components/ExportDocumentPanel';
 import {LiveMicRecorder, type RecordedAudioPayload} from './components/LiveMicRecorder';
 import {MetadataTranscriptPanel} from './components/MetadataTranscriptPanel';
 import {APP_CONFIG, WORKFLOW_STEPS} from './config';
+import {splitAudioIntoWavSegments} from './lib/audio';
 import type {NoTagFallbackMode} from './lib/docx';
 import {
   buildExportFilename,
@@ -273,6 +274,46 @@ export default function App() {
     };
   }
 
+  async function transcribeLargeAudioBySegments(audioBlob: Blob): Promise<string> {
+    setProcessingStatusText('Mengompres dan memecah audio di browser…');
+    const segments = await splitAudioIntoWavSegments(audioBlob, 60);
+    const transcripts: string[] = [];
+
+    for (let i = 0; i < segments.length; i += 1) {
+      setProcessingStatusText(`Mentranskripsikan bagian ${i + 1}/${segments.length}…`);
+      const segForm = new FormData();
+      segForm.append('mode', 'transcribe-only');
+      segForm.append('audio', segments[i], `bagian_${i + 1}.wav`);
+
+      const segRes = await fetch('/api/transcribe-and-extract', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          Accept: 'application/json',
+        },
+        body: segForm,
+      });
+      const segPayload = await parseJsonResponse<{rawTranscript?: string; error?: string}>(
+        segRes,
+        '/api/transcribe-and-extract'
+      );
+      if (!segRes.ok) {
+        throw new Error(segPayload.error || `Gagal mentranskripsikan bagian audio ${i + 1}.`);
+      }
+      if (segPayload.rawTranscript?.trim()) {
+        transcripts.push(segPayload.rawTranscript.trim());
+      }
+    }
+
+    const combined = transcripts.join('\n').trim();
+    if (!combined) {
+      throw new Error(
+        'Tidak ada ucapan yang terdeteksi pada rekaman audio tersebut. Pastikan audio berisi suara yang jelas atau isi transkrip secara manual.'
+      );
+    }
+    return combined;
+  }
+
   async function handleProcessMinutes() {
     if (!canProcessMinutes) {
       return;
@@ -297,19 +338,19 @@ export default function App() {
       } else if (inputSource === 'UPLOAD' && uploadedAudio) {
         if (uploadedAudio.file.size > backend.maxDirectBytes) {
           if (!backend.supportsChunked) {
-            throw new Error(
-              'Hosting Netlify membatasi ukuran audio maksimal 4,5 MB. Kompres audio di bawah 4,5 MB atau jalankan melalui AI Studio / server Node.js untuk file hingga 100 MB.'
+            const segmentedTranscript = await transcribeLargeAudioBySegments(uploadedAudio.file);
+            formData.append('transcriptOverride', segmentedTranscript);
+          } else {
+            const {uploadId, totalChunks} = await uploadAudioInChunks(
+              uploadedAudio.file,
+              uploadedAudio.file.name,
+              uploadedAudio.file.type || 'audio/mp3'
             );
+            formData.append('chunkUploadId', uploadId);
+            formData.append('totalChunks', String(totalChunks));
+            formData.append('chunkFileName', uploadedAudio.file.name);
+            formData.append('chunkMimeType', uploadedAudio.file.type || 'audio/mp3');
           }
-          const {uploadId, totalChunks} = await uploadAudioInChunks(
-            uploadedAudio.file,
-            uploadedAudio.file.name,
-            uploadedAudio.file.type || 'audio/mp3'
-          );
-          formData.append('chunkUploadId', uploadId);
-          formData.append('totalChunks', String(totalChunks));
-          formData.append('chunkFileName', uploadedAudio.file.name);
-          formData.append('chunkMimeType', uploadedAudio.file.type || 'audio/mp3');
         } else {
           formData.append('audio', uploadedAudio.file, uploadedAudio.file.name);
         }
@@ -322,19 +363,19 @@ export default function App() {
         const micFileName = `rekaman_rapat.${ext}`;
         if (recordedAudio.blob.size > backend.maxDirectBytes) {
           if (!backend.supportsChunked) {
-            throw new Error(
-              'Hosting Netlify membatasi ukuran audio maksimal 4,5 MB. Rekam suara lebih singkat atau jalankan melalui AI Studio / server Node.js.'
+            const segmentedTranscript = await transcribeLargeAudioBySegments(recordedAudio.blob);
+            formData.append('transcriptOverride', segmentedTranscript);
+          } else {
+            const {uploadId, totalChunks} = await uploadAudioInChunks(
+              recordedAudio.blob,
+              micFileName,
+              recordedAudio.mimeType
             );
+            formData.append('chunkUploadId', uploadId);
+            formData.append('totalChunks', String(totalChunks));
+            formData.append('chunkFileName', micFileName);
+            formData.append('chunkMimeType', recordedAudio.mimeType);
           }
-          const {uploadId, totalChunks} = await uploadAudioInChunks(
-            recordedAudio.blob,
-            micFileName,
-            recordedAudio.mimeType
-          );
-          formData.append('chunkUploadId', uploadId);
-          formData.append('totalChunks', String(totalChunks));
-          formData.append('chunkFileName', micFileName);
-          formData.append('chunkMimeType', recordedAudio.mimeType);
         } else {
           formData.append('audio', recordedAudio.blob, micFileName);
         }
